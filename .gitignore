@@ -1,0 +1,29 @@
+# Тимчасові файли та збірки Arduino IDE
+✨/build/
+✨/bin/
+.build-images/
+*.elf
+*.hex
+*.eep
+
+# Файли налаштувань VS Code та комерційних плагінів
+.vscode/
+.vscode/.provider
+.vscode/settings.json
+.vscode/tasks.json
+.vscode/launch.json
+.vs/
+
+# Тимчасові папки PlatformIO та проєктів C++
+.pio/
+.pioenvs/
+.piolibdeps/
+.clangd/
+.cache/
+
+# Системні файли ОС
+Thumbs.db
+.DS_Store
+*.tmp
+*.bak
+*.log
