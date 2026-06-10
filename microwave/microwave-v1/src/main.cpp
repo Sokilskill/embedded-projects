@@ -56,6 +56,7 @@ bool childLock = false;
 bool showPowText = false;
 unsigned long stopHoldMillis = 0;
 
+const unsigned long MAX_COOKING_SECONDS = 30 * 60; // 30 хвилин максимальний час готування
 const unsigned long LIGHT_TIMEOUT = 30000; 
 const unsigned long MAGNETRON_CYCLE = 20000; 
 const unsigned long FINISH_ANIM_SPEED = 350; 
@@ -68,14 +69,15 @@ const uint8_t animFrames[6][4] = {
 };
 int animStage = 0;
 
-const uint8_t powText[] = {
-  SEG_E | SEG_F | SEG_A | SEG_B | SEG_G, // P
-  SEG_E | SEG_G | SEG_C | SEG_D,         // o
-  SEG_C | SEG_D | SEG_E                  // w
-};
-
 void updateEncoder();
 void displayTime(int minutes, int seconds, bool showColon = true);
+
+void stopHeating() {
+    digitalWrite(PIN_RELAY_MAG, LOW);
+    fanCoolingMillis = millis();
+    currentState = PAUSED;
+}
+
 
 void setup() {
   btnStart.attach(PIN_BTN_START, INPUT_PULLUP); btnStart.interval(25); btnStart.setPressedState(LOW);
@@ -88,12 +90,18 @@ void setup() {
   pinMode(PIN_RELAY_MAG, OUTPUT); pinMode(PIN_RELAY_LAMP, OUTPUT);
   pinMode(PIN_RELAY_FAN, OUTPUT); pinMode(PIN_BUZZER, OUTPUT);
 
-  digitalWrite(PIN_RELAY_MAG, LOW); digitalWrite(PIN_RELAY_LAMP, LOW); digitalWrite(PIN_RELAY_FAN, LOW);
+  digitalWrite(PIN_RELAY_MAG, LOW); 
+  digitalWrite(PIN_RELAY_LAMP, LOW); 
+  digitalWrite(PIN_RELAY_FAN, LOW);
   display.setBrightness(0x0f);
   
   lastClkState = digitalRead(PIN_ENC_CLK);
   attachInterrupt(digitalPinToInterrupt(PIN_ENC_CLK), updateEncoder, CHANGE);
 }
+
+
+
+
 
 void loop() {
   unsigned long currentMillis = millis();
@@ -124,7 +132,6 @@ void loop() {
         tone(PIN_BUZZER, 1000, 400);
         childLockVisibleMillis = currentMillis + 2000; 
         display.clear();
-        delay(400);
       }
     } else {
       stopHoldMillis = 0;
@@ -137,8 +144,12 @@ void loop() {
       encoderPos = 0;
     }
     if (currentMillis < childLockVisibleMillis) {
-      uint8_t childData[] = {SEG_G, SEG_E | SEG_F | SEG_G | SEG_D, SEG_E | SEG_F, SEG_E | SEG_F | SEG_G | SEG_C | SEG_D};
-      display.setSegments(childData);
+      uint8_t childData[] = {
+      SEG_F | SEG_E | SEG_D, 
+      SEG_A | SEG_B | SEG_C | SEG_D | SEG_F | SEG_E,
+      SEG_A | SEG_D | SEG_F | SEG_E,
+      SEG_A | SEG_B | SEG_C | SEG_D | SEG_E | SEG_F | SEG_G };
+      display.setSegments(childData); //LOC8
       return;
     }
   }
@@ -158,6 +169,8 @@ void loop() {
     }
   }
 
+
+  
   switch (currentState) {
     case IDLE:
       if (fanCoolingMillis > 0) {
@@ -243,50 +256,51 @@ void loop() {
       }
 
       if (btnEncSw.pressed()) {
-        currentPower -= 20;
-        if (currentPower < 20) currentPower = 100;
+        if (showPowText) {
+          currentPower -= 20;
+          if (currentPower < 20) currentPower = 100;}
+        showPowText = true;
         tone(PIN_BUZZER, 1600, 80);
         userActivityMillis = currentMillis;
-        showPowText = true;
         textTextMillis = currentMillis;
       }
 
       if (encoderPos != 0) {
         int change = encoderPos * 10;
         if ((int)cookingSeconds + change >= 0) cookingSeconds += change;
+        if (cookingSeconds > MAX_COOKING_SECONDS) {
+        cookingSeconds = MAX_COOKING_SECONDS;
+        }
         encoderPos = 0;
         tone(PIN_BUZZER, 1500, 30);
         userActivityMillis = currentMillis;
         showPowText = false;
       }
+      
+       if (btnStart.pressed() && doorClosed && cookingSeconds > 0 && currentState != COOKING) {
+        tone(PIN_BUZZER, 2000, 50);
+        userActivityMillis = currentMillis;
+        powerCycleMillis = currentMillis;
+        previousMillis = currentMillis;
+        currentState = COOKING;
+    }
 
       if (showPowText) {
-        if (currentMillis - textTextMillis < 1000) {
-          display.setSegments(powText, 3, 0);
+        if (currentMillis - textTextMillis < 5000) {
+          display.showNumberDec(
+            currentPower, // number: число для відображення 
+            false,        // leadingZero: чи показувати нулі попереду
+             4,           // length: кількість цифр (1–4)
+             0            // pos: позиція початку (0–3)
+         );
         } else {
-          display.clear();
-          display.showNumberDec(currentPower, false, 3, 1);
+          showPowText = false;
         }
       } else {
         displayTime(cookingSeconds / 60, cookingSeconds % 60);
       }
 
-      if (btnStart.pressed()) {
-        tone(PIN_BUZZER, 2000, 50);
-        cookingSeconds += 30;
-        userActivityMillis = currentMillis;
-        showPowText = false;
-        if (doorClosed && cookingSeconds > 30) {
-          powerCycleMillis = currentMillis; previousMillis = currentMillis;
-          currentState = COOKING;
-        }
-      }
-
-      if (btnStart.isPressed() && doorClosed && cookingSeconds > 0 && currentState != COOKING) {
-         powerCycleMillis = currentMillis; previousMillis = currentMillis;
-         currentState = COOKING;
-      }
-
+     
       if (btnStop.pressed()) {
         tone(PIN_BUZZER, 1000, 150);
         cookingSeconds = 0; currentState = IDLE;
@@ -294,14 +308,26 @@ void loop() {
       break;
 
     case COOKING:
-      if (!doorClosed) { 
-        digitalWrite(PIN_RELAY_MAG, LOW);
-        fanCoolingMillis = 0; 
-        currentState = PAUSED;
+      displayTime(cookingSeconds / 60, cookingSeconds % 60);
+      if (!doorClosed) {
+        stopHeating();
         break;
       }
 
       if (btnStart.pressed()) { cookingSeconds += 30; tone(PIN_BUZZER, 2000, 50); }
+
+      if (encoderPos != 0) {
+      int change = encoderPos * 10; 
+
+      if ((int)cookingSeconds + change >= 0) cookingSeconds += change;
+      
+      if (cookingSeconds > MAX_COOKING_SECONDS)
+      cookingSeconds = MAX_COOKING_SECONDS;
+
+      encoderPos = 0;
+      tone(PIN_BUZZER, 1500, 30);
+}
+
 
       digitalWrite(PIN_RELAY_LAMP, HIGH);
       digitalWrite(PIN_RELAY_FAN, HIGH);
@@ -322,8 +348,7 @@ void loop() {
           displayTime(cookingSeconds / 60, cookingSeconds % 60);
         } else {
           // Розігрів завершено успішно
-          digitalWrite(PIN_RELAY_MAG, LOW);
-          fanCoolingMillis = currentMillis; // Запуск 15 сек обдування магнетрона
+          stopHeating();
           finishAnimMillis = currentMillis;
           animStage = 0;
           currentState = FINISHED;
@@ -333,9 +358,7 @@ void loop() {
       // ---- КЛІК НА СТОП ПІД ЧАС РОБОТИ (ПАУЗА) ----
       if (btnStop.pressed()) {
         tone(PIN_BUZZER, 1000, 150);
-        digitalWrite(PIN_RELAY_MAG, LOW);
-        fanCoolingMillis = currentMillis; // Запуск обдування навіть на паузі
-        currentState = PAUSED;
+        stopHeating();
       }
       break;
 
@@ -396,6 +419,8 @@ void loop() {
           cookingSeconds = 0;
           currentState = IDLE; // Повернення в режим годинника
         }
+
+        
       }
       break;
   }
@@ -414,9 +439,9 @@ void updateEncoder() {
   int currentClkState = digitalRead(PIN_ENC_CLK);
   if (currentClkState != lastClkState && currentClkState == LOW) {
     if (digitalRead(PIN_ENC_DT) != currentClkState) {
-      encoderPos = 1;  // Обертання за годинниковою стрілкою
+      encoderPos++;  // Обертання за годинниковою стрілкою
     } else {
-      encoderPos = -1; // Обертання проти годинникової стрілки
+      encoderPos--; // Обертання проти годинникової стрілки
     }
   }
   lastClkState = currentClkState;
