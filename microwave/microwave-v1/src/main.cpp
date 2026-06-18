@@ -97,7 +97,8 @@ int animStage = 0;
 void updateHardware();
 void updateClock();
 void handleChildLockLogic();
-bool checkChildLockDisplay();
+// bool checkChildLockDisplay();
+void triggerChildLockDisplay();
 void handleDoorStateDetection();
 void stopHeating();
 void displayTime(int minutes, int seconds, bool showColon = true);
@@ -165,11 +166,11 @@ void loop()
     handleDoorStateDetection(); // Тільки фіксує час відкриття дверей
 
     // ВИПРАВЛЕННЯ 1: Якщо замок активний, примусово очищуємо позицію енкодера
-    if (checkChildLockDisplay())
-    {
-        encoderPos = 0;
-        return;
-    }
+    // if (checkChildLockDisplay())
+    // {
+    //     encoderPos = 0;
+    //     return;
+    // }
 
     // Головний автомат станів
     switch (currentState)
@@ -258,25 +259,36 @@ void handleChildLockLogic()
     }
 }
 
-bool checkChildLockDisplay()
+void triggerChildLockDisplay()
 {
     if (childLock)
     {
-        // Якщо натиснуто будь-що під час блокування, продовжуємо показ тексту
-        // LOC8
-        if (btnStart.pressed() || btnStop.pressed() || btnEncSw.pressed() ||
-            encoderPos != 0 || btnClock.pressed())
-        {
-            childLockVisibleMillis = currentMillis + 2000;
-        }
+        childLockVisibleMillis = currentMillis + 2000;
+        encoderPos = 0; // Обов'язково скидаємо крок енкодера, щоб він не зберігся
         if (currentMillis < childLockVisibleMillis)
         {
             display.setSegments(childData);
-            return true;
+            return;
         }
+        return;
     }
-    return false;
 }
+
+// bool checkChildLockDisplay()
+// {
+//     if (childLock)
+//     {
+//         // Якщо натиснуто будь-що під час блокування, продовжуємо показ тексту
+//         // LOC8
+//         if (btnStart.pressed() || btnStop.pressed() || btnEncSw.pressed() ||
+//             encoderPos != 0 || btnClock.pressed())
+//         {
+//             childLockVisibleMillis = currentMillis + 2000;
+//         }
+
+//     }
+//     return false;
+// }
 
 // Функція ТІЛЬКИ фіксує момент зміни стану дверей
 void handleDoorStateDetection()
@@ -340,7 +352,12 @@ void handleStateFirstStart()
 void handleStateIdle()
 {
     displayTime(clockHours, clockMinutes, (currentMillis / 500) % 2 == 0);
-    handleChildLockLogic();
+    // handleChildLockLogic();
+    if (btnClock.pressed() || btnEncSw.pressed() || btnStart.pressed() || btnStop.pressed() && childLock)
+    {
+        triggerChildLockDisplay();
+        return;
+    }
 
     // КЕРУВАННЯ РЕЛЕ В IDLE:
     if (!doorClosed)
@@ -385,6 +402,7 @@ void handleStateIdle()
     }
 
     if (encoderPos != 0)
+
     {
         cookingSeconds = encoderPos * 10;
         if ((int)cookingSeconds < 0)
